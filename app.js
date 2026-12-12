@@ -18,9 +18,13 @@
   const G = manifest.globe;
   const L = manifest.layers;
 
-  // 深度：负数在球心后方，正数靠近观者
-  const DEPTH = { interior: -1, tree_big: -0.5, tree_small: -0.4,  girl: 0.12, snowman: 0.65 };
-  const PARALLAX = 100;         // 深度为 1 时的最大错位（场景像素）
+  // 锚点：人物脚下这条地面线深度为 0，永远不动；
+  // 越靠远处（画面越高）深度越负，越靠近观者越正。物体深度取它脚下地面的深度，脚才不会打滑。
+  const ANCHOR_Y = 1420;        // 人物脚底（场景坐标）
+  const DEPTH_SPAN = 360;       // 离锚点线这么远，深度变化 1
+  const DEPTH = { interior: -1, tree_big: -0.38, tree_small: -0.2, girl: 0, snowman: 0.24 };
+  const PARALLAX = 110;         // 深度为 1 时的最大水平错位（场景像素）
+  const PITCH = 0.25;           // 俯仰方向错位比例，小一些避免物体离地
   const INTERIOR_ZOOM = 1.15;   // 背景放大，错位时不露边
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -109,10 +113,10 @@
     if (!base || base.angle !== angle) base = { roll, pitch, angle };
     const wrap = d => Math.atan2(Math.sin(d), Math.cos(d));
     // 中立位置缓慢跟随握持姿势
-    base.roll += wrap(roll - base.roll) * 0.004;
-    base.pitch += wrap(pitch - base.pitch) * 0.004;
-    look.tx = clamp(wrap(roll - base.roll) / (22 * rad), -1, 1);
-    look.ty = clamp(wrap(pitch - base.pitch) / (22 * rad), -1, 1);
+    base.roll += wrap(roll - base.roll) * 0.0007;   // 回中放慢，倾斜着停住时景深不会很快消失
+    base.pitch += wrap(pitch - base.pitch) * 0.0007;
+    look.tx = clamp(wrap(roll - base.roll) / (18 * rad), -1, 1);
+    look.ty = clamp(wrap(pitch - base.pitch) / (18 * rad), -1, 1);
   }
 
   let lastG = null, lastShake = 0;
@@ -257,7 +261,7 @@
       if (w < 0.01 || f.a < 0.01) continue;
       const persp = 1 + f.z * 0.28;
       const x = G.cx + f.x * G.r * (1 + f.z * 0.03) + look.x * PARALLAX * f.z;
-      const y = G.cy + f.y * G.r + look.y * PARALLAX * 0.6 * f.z;
+      const y = G.cy + f.y * G.r + look.y * PARALLAX * PITCH * f.z;
       const s = f.size * persp * persp;
       ctx.globalAlpha = (0.55 + 0.42 * (f.z + 1) / 2) * w * f.a;
       ctx.drawImage(sprite, x - s, y - s, s * 2, s * 2);
@@ -267,7 +271,24 @@
 
   function offset(name) {
     const d = DEPTH[name] || 0;
-    return [look.x * PARALLAX * d, look.y * PARALLAX * 0.6 * d];
+    return [look.x * PARALLAX * d, look.y * PARALLAX * PITCH * d];
+  }
+  // 雪地单独按透视剪切：远端跟着天空走，锚点线不动，近端反向移动
+  const HORIZON = [[0, 1014], [200, 1017], [400, 1004], [600, 984], [800, 966], [1000, 957], [1200, 957], [1500, 965]];
+  function drawGround(l, z) {
+    const kx = look.x * PARALLAX / DEPTH_SPAN, ky = look.y * PARALLAX * PITCH / DEPTH_SPAN;
+    const X = px => G.cx + (l.x + px / 1500 * l.w - G.cx) * z;
+    const Y = py => G.cy + (l.y + py / 1495 * l.h - G.cy) * z;
+    ctx.save();
+    ctx.transform(1, 0, kx, 1 + ky, -kx * ANCHOR_Y, -ky * ANCHOR_Y);
+    ctx.beginPath();
+    HORIZON.forEach(([px, py], i) => ctx[i ? 'lineTo' : 'moveTo'](X(px), Y(py)));
+    ctx.lineTo(X(1500), Y(1495));
+    ctx.lineTo(X(0), Y(1495));
+    ctx.closePath();
+    ctx.clip();
+    ctx.drawImage(img.interior, X(0), Y(0), l.w * z, l.h * z);
+    ctx.restore();
   }
   function drawLayer(name) {
     const l = L[name], [dx, dy] = offset(name);
@@ -306,6 +327,7 @@
       const l = L.interior, [dx, dy] = offset('interior'), z = INTERIOR_ZOOM;
       ctx.drawImage(img.interior,
         G.cx + (l.x - G.cx) * z + dx, G.cy + (l.y - G.cy) * z + dy, l.w * z, l.h * z);
+      drawGround(l, z);
     }
     drawSnow(-2, -0.45);
     shadow('tree_big', 0.36, 14);
@@ -554,7 +576,6 @@
     stepSnow(dt, now / 1000);
     draw();
     if (lens) lens.update();
-    stage.style.transform = `perspective(1400px) rotateY(${look.x * 5}deg) rotateX(${-look.y * 3}deg)`;
     bg.style.transform = `translate3d(${-look.x * 16}px,${-look.y * 10}px,0)`;
     requestAnimationFrame(frame);
   }
