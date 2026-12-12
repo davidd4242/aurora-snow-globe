@@ -259,10 +259,11 @@
   }
 
   // ---------- 铃铛：两个单摆 + 合成铃声 ----------
+  const SOUND = false;              // 铃声开关：改成 true 即可恢复
   let audio = null;
   function unlockAudio() {          // 浏览器要求先有一次点按才能出声
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
+    if (!SOUND || !AC) return;
     if (!audio) audio = new AC();
     if (audio.state !== 'running') audio.resume().catch(() => {});
   }
