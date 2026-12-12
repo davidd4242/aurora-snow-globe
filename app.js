@@ -21,11 +21,11 @@
   // 锚点：人物脚下这条地面线深度为 0，永远不动；
   // 越靠远处（画面越高）深度越负，越靠近观者越正。物体深度取它脚下地面的深度，脚才不会打滑。
   const ANCHOR_Y = 1420;        // 人物脚底（场景坐标）
-  const DEPTH_SPAN = 360;       // 离锚点线这么远，深度变化 1
+  const DEPTH_SPAN = 330;       // 离锚点线这么远，深度变化 1
   const DEPTH = { interior: -1, tree_big: -0.38, tree_small: -0.2, girl: 0, snowman: 0.24 };
-  const PARALLAX = 110;         // 深度为 1 时的最大水平错位（场景像素）
+  const PARALLAX = 175;         // 深度为 1 时的最大水平错位（场景像素）
   const PITCH = 0.25;           // 俯仰方向错位比例，小一些避免物体离地
-  const INTERIOR_ZOOM = 1.15;   // 背景放大，错位时不露边
+  const INTERIOR_ZOOM = 1.25;   // 背景放大，错位时不露边
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const rand = (a, b) => a + Math.random() * (b - a);
@@ -115,8 +115,8 @@
     // 中立位置缓慢跟随握持姿势
     base.roll += wrap(roll - base.roll) * 0.0007;   // 回中放慢，倾斜着停住时景深不会很快消失
     base.pitch += wrap(pitch - base.pitch) * 0.0007;
-    look.tx = clamp(wrap(roll - base.roll) / (18 * rad), -1, 1);
-    look.ty = clamp(wrap(pitch - base.pitch) / (18 * rad), -1, 1);
+    look.tx = clamp(wrap(roll - base.roll) / (15 * rad), -1, 1);
+    look.ty = clamp(wrap(pitch - base.pitch) / (15 * rad), -1, 1);
   }
 
   let lastG = null, lastShake = 0;
