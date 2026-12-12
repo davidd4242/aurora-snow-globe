@@ -61,6 +61,7 @@
   let drag = null;
   let gyroOn = false;
   let quake = 0;                 // 手机正在被摇的程度 0..1
+  const phone = { x: 0, y: 0 };  // 手机当前的线性加速度（m/s²），持续推动水晶球
 
   function agitate(ax, ay, strength) {
     energy = Math.min(2.6, energy + strength);
@@ -135,14 +136,15 @@
       a = { x: g.x - lastG.x, y: g.y - lastG.y, z: g.z - lastG.z };
       lastG.x += a.x * 0.2; lastG.y += a.y * 0.2; lastG.z += a.z * 0.2;
     }
+    // 小于 1 的是握持时的手抖，忽略
+    const live = v => Math.abs(v) < 1 ? 0 : clamp(v, -30, 30);
+    phone.x = live(a.x); phone.y = live(a.y);
     const mag = Math.hypot(a.x, a.y, a.z || 0);
     const now = performance.now();
     if (mag > 3) quake = Math.max(quake, clamp((mag - 3) / 6, 0, 1));
     if (mag > 5 && now - lastShake > 90) {
       lastShake = now;
       agitate(clamp(a.x / 18, -1, 1), clamp(-a.y / 18, -1, 1), Math.min(0.8, mag / 28));
-      globe.vx -= clamp(a.x, -20, 20) * 14;
-      globe.vy += clamp(a.y, -20, 20) * 10;
     }
   }
 
@@ -295,15 +297,15 @@
     const now = performance.now();
     if (speed < 0.85 || now - b.last < 110) return;
     b.last = now;
-    jingle(b.pitch, clamp(speed / 4, 0.08, 1));
+    jingle(b.pitch, clamp(speed / 7, 0.08, 1));
   }
   function stepBells(dt, ax, ay) {
     const rest = -clamp(gravity.x, -1, 1) * 0.5;
     for (const b of bells) {
       const before = b.v;
-      b.v += (-90 * (b.a - rest) - 2.2 * b.v + clamp(ax / 210, -90, 90) + clamp(ay / 900, -20, 20) * Math.sign(b.x - b.px)) * dt;
+      b.v += (-90 * (b.a - rest) - 1.5 * b.v + clamp(ax / 130, -170, 170) + clamp(ay / 900, -20, 20) * Math.sign(b.x - b.px)) * dt;
       b.a += b.v * dt;
-      if (Math.abs(b.a) > 0.65) { b.a = Math.sign(b.a) * 0.65; ring(b, Math.abs(b.v)); b.v *= -0.4; }
+      if (Math.abs(b.a) > 1.15) { b.a = Math.sign(b.a) * 1.15; ring(b, Math.abs(b.v)); b.v *= -0.4; }
       if (before * b.v < 0) ring(b, Math.abs(b.a - rest) * 9);   // 摆到头换向时响
     }
     // 两个铃铛相撞
@@ -639,10 +641,14 @@
     else if (!drag) globe.tx = 0;
 
     // 弹簧跟随；球自身的加速度反向作用在雪上
-    const ax = (globe.tx - globe.x) * 220 - globe.vx * 18;
-    const ay = (globe.ty - globe.y) * 220 - globe.vy * 18;
+    // 弹簧回中 + 手机摇动的惯性力
+    const ax = (globe.tx - globe.x) * 220 - globe.vx * 16 - phone.x * 3200;
+    const ay = (globe.ty - globe.y) * 220 - globe.vy * 16 + phone.y * 1900;
+    const fade = Math.exp(-14 * dt);   // 传感器停止上报时自动归零
+    phone.x *= fade; phone.y *= fade;
     globe.vx += ax * dt; globe.vy += ay * dt;
     globe.x += globe.vx * dt; globe.y += globe.vy * dt;
+    globe.x = clamp(globe.x, -260, 260); globe.y = clamp(globe.y, -180, 180);
     const amag = Math.hypot(ax, ay);
     if (amag > 5000) {
       const k = dt * 2.4;
@@ -673,7 +679,7 @@
   if (lens) lens.drive(() => { tick(); return true; });
   else requestAnimationFrame(function loop() { tick(); requestAnimationFrame(loop); });
 
-  window.__globe = { look, agitate, flakes, bells, get audio() { return audio; }, get energy() { return energy; } };
+  window.__globe = { globe, look, agitate, flakes, bells, get audio() { return audio; }, get energy() { return energy; } };
 })().catch(err => {
   document.getElementById('tip').textContent = '加载失败：' + err.message;
   console.error(err);
