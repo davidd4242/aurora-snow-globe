@@ -55,6 +55,7 @@
   let spin = 1;                  // 漩涡方向
   let drag = null;
   let gyroOn = false;
+  let quake = 0;                 // 手机正在被摇的程度 0..1
 
   function agitate(ax, ay, strength) {
     energy = Math.min(2.6, energy + strength);
@@ -78,7 +79,7 @@
       globe.tx = clamp((e.clientX - drag.x) / scale, -260, 260);
       globe.ty = clamp((e.clientY - drag.y) / scale, -200, 200);
     }
-    if (!gyroOn) {
+    if (!gyroOn && !drag) {
       look.tx = clamp((e.clientX / W - 0.5) * 2.2, -1, 1);
       look.ty = clamp((e.clientY / H - 0.5) * 2.2, -1, 1);
     }
@@ -131,6 +132,7 @@
     }
     const mag = Math.hypot(a.x, a.y, a.z || 0);
     const now = performance.now();
+    if (mag > 3) quake = Math.max(quake, clamp((mag - 3) / 6, 0, 1));
     if (mag > 5 && now - lastShake > 90) {
       lastShake = now;
       agitate(clamp(a.x / 18, -1, 1), clamp(-a.y / 18, -1, 1), Math.min(0.8, mag / 28));
@@ -311,11 +313,7 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(scale * dpr, 0, 0, scale * dpr, ox * dpr, oy * dpr);
-    ctx.translate(globe.x, globe.y);
-    // 摇动时整个球绕底部轻微摆动
-    ctx.translate(G.cx, sceneBottom);
-    ctx.rotate(clamp(globe.x / 2600, -0.09, 0.09));
-    ctx.translate(-G.cx, -sceneBottom);
+    // 球体和底座固定不动：globe 只是虚拟的晃动量，用来驱动雪花和反光
 
     drawLayer('base');
 
@@ -446,10 +444,7 @@
 
     // 水晶球：圆形透镜，边缘折射球内画面
     const geom = () => {
-      const a = clamp(globe.x / 2600, -0.09, 0.09);
-      const dy = G.cy - sceneBottom;
-      const cx = ox + (globe.x + G.cx - Math.sin(a) * dy) * scale;
-      const cy = oy + (globe.y + sceneBottom + Math.cos(a) * dy) * scale;
+      const cx = ox + G.cx * scale, cy = oy + G.cy * scale;
       const r = G.r * scale;
       return { left: cx - r - 2, top: cy - r - 2, size: r * 2 + 4, r, cx, cy };
     };
@@ -539,12 +534,14 @@
         engine.wake();
       },
       resize() { for (const v of views) v.dirty = true; engine.wake(); },
+      drive: step => engine.drive(step),
     };
   }
 
   // ---------- 主循环 ----------
   let prev = performance.now();
-  function frame(now) {
+  function tick() {
+    const now = performance.now();
     const dt = clamp((now - prev) / 1000, 0, 1 / 30);
     prev = now;
 
@@ -569,7 +566,9 @@
       }
     }
 
-    const s = 1 - Math.exp(-8 * dt);
+    // 摇晃时稳住视角，避免背景跟着手抖来回甩
+    quake *= Math.exp(-2.5 * dt);
+    const s = (1 - Math.exp(-8 * dt)) * (1 - quake) * (1 - quake);
     look.x += (look.tx - look.x) * s;
     look.y += (look.ty - look.y) * s;
 
@@ -577,9 +576,10 @@
     draw();
     if (lens) lens.update();
     bg.style.transform = `translate3d(${-look.x * 16}px,${-look.y * 10}px,0)`;
-    requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
+  // 画面和玻璃透镜必须在同一帧里画，否则透镜慢一帧，边缘会闪
+  if (lens) lens.drive(() => { tick(); return true; });
+  else requestAnimationFrame(function loop() { tick(); requestAnimationFrame(loop); });
 
   window.__globe = { look, agitate, flakes, get energy() { return energy; } };
 })().catch(err => {
