@@ -7,14 +7,19 @@
   const stage = document.getElementById('stage');
   const gyroBtn = document.getElementById('gyro');
 
-  const manifest = await (await fetch('assets/manifest.json')).json();
+  const manifest = await (await fetch('assets/manifest.json?v=10')).json();
   const img = {};
-  await Promise.all(Object.keys(manifest.layers).map(async name => {
+  const load = async (name, file) => {
     const im = new Image();
-    im.src = `assets/${name}.webp`;
+    im.src = `assets/${file}?v=10`;
     await im.decode();
     img[name] = im;
-  }));
+  };
+  await Promise.all([
+    ...Object.keys(manifest.layers).map(name => load(name, `${name}.webp`)),
+    load('bellLeft', 'bell_left.png'),
+    load('bellRight', 'bell_right.png'),
+  ]);
   const G = manifest.globe;
   const L = manifest.layers;
 
@@ -33,7 +38,7 @@
   // ---------- 布局 ----------
   let W = 0, H = 0, dpr = 1, scale = 1, ox = 0, oy = 0;
   const sceneTop = G.cy - G.rOuter;
-  const sceneBottom = L.base.y + L.base.h;
+  const sceneBottom = 2027;   // 底座底边
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = innerWidth; H = innerHeight;
@@ -251,6 +256,84 @@
     if (energy < 0.01) energy = 0;
   }
 
+  // ---------- 铃铛：两个单摆 + 合成铃声 ----------
+  let audio = null;
+  function unlockAudio() {          // 浏览器要求先有一次点按才能出声
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audio) audio = new AC();
+    if (audio.state !== 'running') audio.resume().catch(() => {});
+  }
+  for (const t of ['pointerdown', 'touchend', 'click']) addEventListener(t, unlockAudio, { capture: true, passive: true });
+
+  function jingle(pitch, volume) {
+    if (!audio || audio.state !== 'running') return;
+    const out = audio.createGain();
+    out.gain.value = volume * 0.22;
+    out.connect(audio.destination);
+    // 铃铛里的小珠子连碰两三下，每下是一组不成整数倍的高频泛音
+    for (let hit = 0; hit < 3; hit++) {
+      const at = audio.currentTime + hit * rand(0.022, 0.04);
+      [2093, 2815, 3729, 4690, 6010].forEach((freq, i) => {
+        const osc = audio.createOscillator(), g = audio.createGain();
+        osc.frequency.value = freq * pitch * rand(0.995, 1.005);
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(0.3 / (1 + i * 0.6) / (1 + hit), at + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + 0.42 - i * 0.055);
+        osc.connect(g).connect(out);
+        osc.start(at);
+        osc.stop(at + 0.45);
+      });
+    }
+  }
+
+  const bells = [
+    { img: 'bellLeft', x: 953, y: 1763, size: 166, px: 984, py: 1699, pitch: 0.94, a: 0, v: 0, last: 0 },
+    { img: 'bellRight', x: 1100, y: 1769, size: 159, px: 1062, py: 1702, pitch: 1.06, a: 0, v: 0, last: 0 },
+  ];
+  function ring(b, speed) {
+    const now = performance.now();
+    if (speed < 0.85 || now - b.last < 110) return;
+    b.last = now;
+    jingle(b.pitch, clamp(speed / 4, 0.08, 1));
+  }
+  function stepBells(dt, ax, ay) {
+    const rest = -clamp(gravity.x, -1, 1) * 0.5;
+    for (const b of bells) {
+      const before = b.v;
+      b.v += (-90 * (b.a - rest) - 2.2 * b.v + clamp(ax / 210, -90, 90) + clamp(ay / 900, -20, 20) * Math.sign(b.x - b.px)) * dt;
+      b.a += b.v * dt;
+      if (Math.abs(b.a) > 0.65) { b.a = Math.sign(b.a) * 0.65; ring(b, Math.abs(b.v)); b.v *= -0.4; }
+      if (before * b.v < 0) ring(b, Math.abs(b.a - rest) * 9);   // 摆到头换向时响
+    }
+    // 两个铃铛相撞
+    const [l, r] = bells;
+    const bob = b => b.px + (b.x - b.px) * Math.cos(b.a) - (b.y - b.py) * Math.sin(b.a);
+    if (bob(r) - bob(l) < 128 && l.v < r.v) {
+      ring(l, Math.abs(l.v - r.v));
+      [l.v, r.v] = [r.v * 0.8, l.v * 0.8];
+    }
+  }
+  function drawBells() {
+    for (const b of bells) {
+      ctx.save();
+      ctx.translate(b.px, b.py);
+      ctx.rotate(b.a);
+      ctx.drawImage(img[b.img], b.x - b.px - b.size / 2, b.y - b.py - b.size / 2, b.size, b.size);
+      ctx.restore();
+    }
+    // 果实挂在铃铛前面：从底座上把这三颗再画一遍
+    ctx.save();
+    ctx.beginPath();
+    for (const [x, y, r] of [[1010, 1678, 27], [1050, 1690, 23], [1028, 1724, 23]]) {
+      ctx.moveTo(x + r, y);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    }
+    ctx.clip();
+    drawLayer('base');
+    ctx.restore();
+  }
+
   // ---------- 绘制 ----------
   const BLEND = 0.09;   // 雪花跨过图层时的过渡宽度
   const ramp = (z, edge) => {
@@ -320,6 +403,7 @@
     ctx.translate(-G.cx, -sceneBottom);
 
     drawLayer('base');
+    drawBells();
 
     ctx.save();
     ctx.beginPath();
@@ -572,6 +656,8 @@
       }
     }
 
+    stepBells(dt, ax, ay);
+
     // 摇晃时稳住视角，避免背景跟着手抖来回甩
     quake *= Math.exp(-2.5 * dt);
     const s = (1 - Math.exp(-8 * dt)) * (1 - quake) * (1 - quake);
@@ -587,7 +673,7 @@
   if (lens) lens.drive(() => { tick(); return true; });
   else requestAnimationFrame(function loop() { tick(); requestAnimationFrame(loop); });
 
-  window.__globe = { look, agitate, flakes, get energy() { return energy; } };
+  window.__globe = { look, agitate, flakes, bells, get audio() { return audio; }, get energy() { return energy; } };
 })().catch(err => {
   document.getElementById('tip').textContent = '加载失败：' + err.message;
   console.error(err);
