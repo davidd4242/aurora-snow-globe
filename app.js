@@ -313,7 +313,11 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(scale * dpr, 0, 0, scale * dpr, ox * dpr, oy * dpr);
-    // 球体和底座固定不动：globe 只是虚拟的晃动量，用来驱动雪花和反光
+    // 整个球跟着手和摇动平移，并绕底部轻微摆动
+    ctx.translate(globe.x, globe.y);
+    ctx.translate(G.cx, sceneBottom);
+    ctx.rotate(clamp(globe.x / 2600, -0.09, 0.09));
+    ctx.translate(-G.cx, -sceneBottom);
 
     drawLayer('base');
 
@@ -444,7 +448,9 @@
 
     // 水晶球：圆形透镜，边缘折射球内画面
     const geom = () => {
-      const cx = ox + G.cx * scale, cy = oy + G.cy * scale;
+      const a = clamp(globe.x / 2600, -0.09, 0.09), dy = G.cy - sceneBottom;
+      const cx = ox + (globe.x + G.cx - Math.sin(a) * dy) * scale;
+      const cy = oy + (globe.y + sceneBottom + Math.cos(a) * dy) * scale;
       const r = G.r * scale;
       return { left: cx - r - 2, top: cy - r - 2, size: r * 2 + 4, r, cx, cy };
     };
