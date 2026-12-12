@@ -4,6 +4,7 @@
   const ctx = canvas.getContext('2d');
   const bg = document.getElementById('bg');
   const tip = document.getElementById('tip');
+  const stage = document.getElementById('stage');
   const gyroBtn = document.getElementById('gyro');
 
   const manifest = await (await fetch('assets/manifest.json')).json();
@@ -39,7 +40,7 @@
     ox = W / 2 - G.cx * scale;
     oy = availH / 2 - (sceneTop + sceneBottom) / 2 * scale + 8;
   }
-  addEventListener('resize', resize);
+  addEventListener('resize', () => { resize(); if (lens) lens.resize(); });
   resize();
 
   // ---------- 输入状态 ----------
@@ -63,12 +64,12 @@
     }
   }
 
-  canvas.addEventListener('pointerdown', e => {
+  stage.addEventListener('pointerdown', e => {
     drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
-    canvas.setPointerCapture(e.pointerId);
-    canvas.classList.add('drag');
+    stage.setPointerCapture(e.pointerId);
+    stage.classList.add('drag');
   });
-  canvas.addEventListener('pointermove', e => {
+  stage.addEventListener('pointermove', e => {
     if (drag && e.pointerId === drag.id) {
       globe.tx = clamp((e.clientX - drag.x) / scale, -260, 260);
       globe.ty = clamp((e.clientY - drag.y) / scale, -200, 200);
@@ -78,9 +79,9 @@
       look.ty = clamp((e.clientY / H - 0.5) * 2.2, -1, 1);
     }
   });
-  const release = () => { drag = null; globe.tx = globe.ty = 0; canvas.classList.remove('drag'); };
-  canvas.addEventListener('pointerup', release);
-  canvas.addEventListener('pointercancel', release);
+  const release = () => { drag = null; globe.tx = globe.ty = 0; stage.classList.remove('drag'); };
+  stage.addEventListener('pointerup', release);
+  stage.addEventListener('pointercancel', release);
 
   let shakeUntil = 0;
   document.getElementById('shake').addEventListener('click', () => {
@@ -188,6 +189,7 @@
       phase: rand(0, 6.28),
       pile: Math.random(),
       ambient: i < 90,       // 少量雪花持续飘落
+      a: 1, leaving: false,  // 透明度：循环飘落时淡出再淡入
     };
   });
 
@@ -197,12 +199,21 @@
     const side = clamp(gravity.x, -1, 1);
     const e = energy;
     for (const f of flakes) {
-      if (f.rest) {
-        if (Math.abs(side) > 0.45) f.rest = false;
-        else if (f.ambient && Math.random() < dt * 0.25) {
+      if (f.leaving) {          // 先淡出，看不见时才换位置
+        f.a -= dt * 1.6;
+        if (f.a <= 0) {
+          f.a = 0; f.leaving = false; f.rest = false;
           f.y = rand(-0.85, -0.45); f.x = rand(-0.5, 0.5); f.z = rand(-0.5, 0.5);
-          f.rest = false;
-        } else continue;
+          f.vx = f.vy = f.vz = 0;
+        }
+        if (f.rest) continue;
+      } else if (f.a < 1) f.a = Math.min(1, f.a + dt * 1.2);
+      if (f.rest) {
+        if (Math.abs(side) > 0.45) { f.rest = false; f.leaving = false; }
+        else {
+          if (f.ambient && Math.random() < dt * 0.25) f.leaving = true;
+          continue;
+        }
       }
       // 水流 = 整体漩涡 + 局部湍流
       const ux = e * (spin * -f.y * 0.9 + 0.5 * Math.sin(4 * f.y + 1.7 * t + f.phase))
@@ -227,7 +238,7 @@
       // 雪地：越靠前，在画面上越低
       const floor = 0.55 + f.z * 0.25 + f.pile * 0.16;
       if (f.y > floor && e < 0.25 && Math.abs(side) < 0.45) {
-        f.y = floor; f.vx = f.vy = f.vz = 0; f.rest = true;
+        f.vx = f.vy = f.vz = 0; f.rest = true;   // 原地停下，不再吸附到雪地高度
       }
     }
     energy *= Math.exp(-0.55 * dt);
@@ -235,14 +246,20 @@
   }
 
   // ---------- 绘制 ----------
+  const BLEND = 0.09;   // 雪花跨过图层时的过渡宽度
+  const ramp = (z, edge) => {
+    const t = clamp((z - edge + BLEND) / (BLEND * 2), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
   function drawSnow(zMin, zMax) {
     for (const f of flakes) {
-      if (f.z < zMin || f.z >= zMax) continue;
+      const w = ramp(f.z, zMin) * (1 - ramp(f.z, zMax));
+      if (w < 0.01 || f.a < 0.01) continue;
       const persp = 1 + f.z * 0.28;
       const x = G.cx + f.x * G.r * (1 + f.z * 0.03) + look.x * PARALLAX * f.z;
       const y = G.cy + f.y * G.r + look.y * PARALLAX * 0.6 * f.z;
       const s = f.size * persp * persp;
-      ctx.globalAlpha = 0.55 + 0.42 * (f.z + 1) / 2;
+      ctx.globalAlpha = (0.55 + 0.42 * (f.z + 1) / 2) * w * f.a;
       ctx.drawImage(sprite, x - s, y - s, s * 2, s * 2);
     }
     ctx.globalAlpha = 1;
@@ -312,16 +329,195 @@
 
     drawLayer('glass');
 
-    // 随视角移动的反光
+    drawReflections();
+  }
+
+  // ---------- 球面反光：随视角和晃动反向移动 ----------
+  const env = document.createElement('canvas');
+  env.width = env.height = 512;
+  {
+    const e = env.getContext('2d');
+    const im = new Image();
+    im.src = 'assets/page_bg.webp';
+    im.onload = () => {   // 把页面极光压扁、翻转成环境倒影，边缘柔化
+      e.filter = 'saturate(1.6) brightness(1.25)';
+      e.save(); e.translate(0, 512); e.scale(1, -1);
+      e.drawImage(im, 0, im.height * 0.12, im.width, im.height * 0.34, 0, 40, 512, 230);
+      e.restore();
+      e.filter = 'none';
+      e.globalCompositeOperation = 'destination-in';
+      const g = e.createRadialGradient(256, 390, 20, 256, 390, 250);
+      g.addColorStop(0, '#000'); g.addColorStop(1, 'transparent');
+      e.fillStyle = g; e.fillRect(0, 0, 512, 512);
+    };
+  }
+  function blob(x, y, rx, ry, rot, alpha) {
     ctx.save();
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(255,255,255,.16)';
-    ctx.lineWidth = 16;
-    ctx.beginPath();
-    const a0 = 0.12 * Math.PI - look.x * 0.22;
-    ctx.arc(G.cx, G.cy, G.r * 0.92, a0, a0 + 0.2 * Math.PI);
-    ctx.stroke();
+    ctx.translate(x, y); ctx.rotate(rot); ctx.scale(rx, ry);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+    g.addColorStop(0.55, `rgba(225,240,255,${alpha * 0.55})`);
+    g.addColorStop(1, 'rgba(225,240,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
+  }
+  function drawReflections() {
+    const R = G.r;
+    const mx = -look.x - globe.x / 220, my = -look.y - globe.y / 220;
+    const swing = clamp(globe.vx / 2500, -0.35, 0.35);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(G.cx, G.cy, R, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.34;
+    ctx.drawImage(env, G.cx - R + mx * R * 0.28, G.cy - R * 0.75 + my * R * 0.14, R * 2, R * 2);
+    ctx.globalAlpha = 1;
+    // 主高光、伴随光点、底部反射光
+    blob(G.cx + R * (-0.5 + mx * 0.17), G.cy + R * (-0.58 + my * 0.13), R * 0.3, R * 0.1, -0.7 + swing + mx * 0.2, 0.5);
+    blob(G.cx + R * (-0.72 + mx * 0.12), G.cy + R * (-0.3 + my * 0.1), R * 0.055, R * 0.04, -0.9, 0.75);
+    blob(G.cx + R * (0.45 + mx * 0.24), G.cy + R * (0.68 + my * 0.1), R * 0.34, R * 0.07, -0.55 - swing, 0.3);
+    // 一道扫过球面的弧形反光
+    ctx.lineCap = 'round';
+    for (const [w, al] of [[46, 0.05], [20, 0.09], [6, 0.22]]) {
+      ctx.strokeStyle = `rgba(255,255,255,${al})`;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      const a0 = 0.08 * Math.PI + mx * 0.55 + swing;
+      ctx.arc(G.cx, G.cy, R * (0.9 + my * 0.02), a0, a0 + 0.22 * Math.PI);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ---------- 液态玻璃（bilalgursen/liquid-glass 渲染引擎） ----------
+  const lens = setupLiquidGlass();
+
+  function setupLiquidGlass() {
+    const engine = window.LiquidGlass && window.LiquidGlass.getGlassEngine();
+    if (!engine) return null;
+    const stage = document.getElementById('stage');
+    const views = [];
+
+    function makeView(host, opts) {
+      const cv = document.createElement('canvas');
+      cv.className = 'lg';
+      cv.setAttribute('aria-hidden', 'true');
+      host.prepend(cv);
+      const view = {
+        canvas: cv, ctx: cv.getContext('2d'), dirty: true, visible: true,
+        button: !!opts.button, pull: !!opts.button, grow: 1,
+        step: opts.step || (() => false),
+        lens: () => opts.lens(),
+        drawn: () => { host.dataset.glassReady = ''; },
+        lost: () => { delete host.dataset.glassReady; view.grow = 1; },
+      };
+      engine.add(view);
+      views.push(view);
+      return view;
+    }
+    const common = {
+      bodyX: 0, color: [1, 1, 1], surface: [0.05, 0.1, 0.26], edgeClear: 0.2,
+      cursorLight: true,
+    };
+
+    // 水晶球：圆形透镜，边缘折射球内画面
+    const geom = () => {
+      const a = clamp(globe.x / 2600, -0.09, 0.09);
+      const dy = G.cy - sceneBottom;
+      const cx = ox + (globe.x + G.cx - Math.sin(a) * dy) * scale;
+      const cy = oy + (globe.y + sceneBottom + Math.cos(a) * dy) * scale;
+      const r = G.r * scale;
+      return { left: cx - r - 2, top: cy - r - 2, size: r * 2 + 4, r, cx, cy };
+    };
+    let now = geom();
+    makeView(document.getElementById('globeGlass'), {
+      lens: () => {
+        const g = now = geom();
+        return {
+          ...common,
+          left: g.left, top: g.top, width: g.size, height: g.size,
+          unit: g.r / 60, cx: g.r + 2, cy: g.r + 2, hx: g.r, hy: g.r, radius: g.r,
+          bevel: 14, strength: 0.55, shadow: 0, shadowSoftness: 1, shadowOffset: 0,
+          borderAlpha: 0.35, borderWidth: 1,
+          tune: { rim: 0.8, inner: 0.4, reflection: 0.7, caustic: 0.5 },
+          refraction: {
+            paint: back => {
+              back.drawImage(canvas, g.left * dpr, g.top * dpr, g.size * dpr, g.size * dpr, 0, 0, g.size, g.size);
+            },
+            refract: 0, magnify: 0, dispersion: 0.1, blurCenter: 0, blurEdge: 0, frost: 0,
+            bezel: { depth: g.r * 0.13, bend: g.r * 0.045, split: 0.12, shine: 0.45 },
+          },
+          screenX: g.cx, screenY: g.cy,
+        };
+      },
+    });
+
+    // 按钮
+    const pageBg = new Image();
+    pageBg.src = 'assets/page_bg.webp';
+    pageBg.onload = () => { for (const v of views) v.dirty = true; engine.wake(); };
+    for (const host of document.querySelectorAll('button.glass')) {
+      const spring = { x: 1, v: 0 };
+      let down = false;
+      host.addEventListener('pointerdown', () => { down = true; engine.wake(); });
+      for (const t of ['pointerup', 'pointercancel', 'pointerleave']) {
+        host.addEventListener(t, () => { down = false; engine.wake(); });
+      }
+      const PX = 28, PT = 20, PB = 32;
+      const view = makeView(host, {
+        button: true,
+        step: dt => {
+          const moving = window.LiquidGlass.stepSpring(spring, down ? 1.08 : 1, { omega: 20, zeta: 0.5 }, dt);
+          view.grow = spring.x;
+          return moving;
+        },
+        lens: () => {
+          if (host.hidden) return null;
+          const rect = host.getBoundingClientRect();
+          const w = host.offsetWidth, h = host.offsetHeight;
+          return {
+            ...common,
+            left: -PX, top: -PT, width: w + PX * 2, height: h + PT + PB,
+            unit: h / 120, cx: PX + w / 2, cy: PT + h / 2, hx: w / 2, hy: h / 2, radius: h / 2,
+            color: [0.09, 0.15, 0.38], bevel: 50, strength: 1, shadow: 0.14, shadowSoftness: 30, shadowOffset: 18,
+            refraction: {
+              paint: back => {
+                const left = rect.left + rect.width / 2 - w / 2 - PX;
+                const top = rect.top + rect.height / 2 - h / 2 - PT;
+                if (pageBg.width) {   // 与页面背景相同的 cover 布局
+                  const bw = W * 1.08, bh = H * 1.08;
+                  const k = Math.max(bw / pageBg.width, bh / pageBg.height);
+                  const iw = pageBg.width * k, ih = pageBg.height * k;
+                  back.drawImage(pageBg,
+                    -W * 0.04 + (bw - iw) / 2 - look.x * 16 - left,
+                    -H * 0.04 + (bh - ih) / 2 - look.y * 10 - top, iw, ih);
+                }
+                back.drawImage(canvas, -left, -top, W, H);
+              },
+              refract: 40, magnify: 0.06, dispersion: 0.18, blurCenter: 0.35, blurEdge: 2, frost: 0.5,
+            },
+            screenX: rect.left + rect.width / 2, screenY: rect.top + rect.height / 2,
+          };
+        },
+      });
+    }
+
+    let last = '';
+    return {
+      // 画面变化时让玻璃重画
+      update() {
+        const g = geom();
+        const moved = `${g.left.toFixed(1)},${g.top.toFixed(1)},${g.size.toFixed(1)}` !== last;
+        last = `${g.left.toFixed(1)},${g.top.toFixed(1)},${g.size.toFixed(1)}`;
+        views[0].repaint = true;
+        if (moved) views[0].dirty = true;
+        for (let i = 1; i < views.length; i++) views[i].repaint = true;
+        engine.wake();
+      },
+      resize() { for (const v of views) v.dirty = true; engine.wake(); },
+    };
   }
 
   // ---------- 主循环 ----------
@@ -357,7 +553,8 @@
 
     stepSnow(dt, now / 1000);
     draw();
-    canvas.style.transform = `perspective(1400px) rotateY(${look.x * 5}deg) rotateX(${-look.y * 3}deg)`;
+    if (lens) lens.update();
+    stage.style.transform = `perspective(1400px) rotateY(${look.x * 5}deg) rotateX(${-look.y * 3}deg)`;
     bg.style.transform = `translate3d(${-look.x * 16}px,${-look.y * 10}px,0)`;
     requestAnimationFrame(frame);
   }

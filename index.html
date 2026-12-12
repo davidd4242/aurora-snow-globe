@@ -9,8 +9,15 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#07163d;overscroll-behavior:none}
   body{font-family:-apple-system,"PingFang SC",sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
   #bg{position:fixed;inset:-4%;background:url(assets/page_bg.webp) center/cover;will-change:transform}
-  canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;will-change:transform}
-  canvas.drag{cursor:grabbing}
+  #stage{position:fixed;inset:0;touch-action:none;cursor:grab;will-change:transform}
+  #stage.drag{cursor:grabbing}
+  #c{position:absolute;inset:0;width:100%;height:100%}
+  #globeGlass{position:absolute;inset:0;pointer-events:none}
+  .lg{position:absolute;pointer-events:none}
+  button.glass{position:relative;isolation:isolate;touch-action:none}
+  button.glass .lg{z-index:-1}
+  button.glass[data-glass-ready]{background:transparent;border-color:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;text-shadow:0 1px 6px #0a1a48aa}
+  button.glass:active{transform:none}
   #ui{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18px);display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:none}
   #btns{display:flex;gap:10px}
   button{pointer-events:auto;font:600 15px/1 inherit;font-family:inherit;color:#fff;padding:12px 22px;border-radius:99px;border:1px solid #ffffff55;background:#10245999;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
@@ -21,14 +28,18 @@
 </head>
 <body>
 <div id="bg"></div>
-<canvas id="c" aria-label="水晶球"></canvas>
+<div id="stage">
+  <canvas id="c" aria-label="水晶球"></canvas>
+  <div id="globeGlass"></div>
+</div>
 <div id="ui">
   <div id="btns">
-    <button id="gyro" hidden>开启陀螺仪</button>
-    <button id="shake">摇一摇</button>
+    <button id="gyro" class="glass" hidden>开启陀螺仪</button>
+    <button id="shake" class="glass">摇一摇</button>
   </div>
   <div id="tip">移动鼠标看纵深 · 按住水晶球左右甩动</div>
 </div>
+<script src="liquid-glass.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
