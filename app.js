@@ -6,9 +6,10 @@
   const tip = document.getElementById('tip');
   const stage = document.getElementById('stage');
   const gyroBtn = document.getElementById('gyro');
-  const probe = window.GLOBE_PROBE || { ready: false, failed: false, fallback() {} };
+  const probe = window.GLOBE_PROBE || { ready: false, failed: false, fallback() {}, note() {} };
   let framesDrawn = 0;
 
+  probe.note('开始加载动态版');
   const manifest = await (await fetch('assets/manifest.json?v=13')).json();
   const img = {};
   const load = async (name, file) => {
@@ -22,6 +23,7 @@
     load('bellLeft', 'bell_left.png'),
     load('bellRight', 'bell_right.png'),
   ]);
+  probe.note('图层解码完成');
   if (probe.failed) return;          // 已经降级到静态图，不再继续
   const G = manifest.globe;
   const L = manifest.layers;
@@ -679,7 +681,7 @@
     draw();
     if (lens) lens.update();
     // 连续画出 10 帧才算加载成功
-    if (!probe.ready && ++framesDrawn >= 10) probe.ready = true;
+    if (!probe.ready && ++framesDrawn >= 10) { probe.ready = true; probe.note('动态版就绪'); }
     bg.style.transform = `translate3d(${-look.x * 16}px,${-look.y * 10}px,0)`;
   }
   // 画面和玻璃透镜必须在同一帧里画，否则透镜慢一帧，边缘会闪
@@ -688,7 +690,7 @@
 
   window.__globe = { globe, look, agitate, flakes, bells, get audio() { return audio; }, get energy() { return energy; } };
 })().catch(err => {
-  if (window.GLOBE_PROBE) window.GLOBE_PROBE.fallback();
+  if (window.GLOBE_PROBE) { window.GLOBE_PROBE.note('动态版出错：' + err.message); window.GLOBE_PROBE.fallback('动态版出错'); }
   document.getElementById('tip').textContent = '加载失败：' + err.message;
   console.error(err);
 });

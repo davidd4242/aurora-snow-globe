@@ -46,43 +46,99 @@
   <div id="tip">移动鼠标看纵深 · 按住水晶球左右甩动</div>
 </div>
 <script>
-// 加载探针：水晶球 5 秒内没有连续画出画面，就静默换成预烘焙的静态图
+// 加载探针：水晶球 5 秒内没有连续画出画面，就静默换成预烘焙的静态图。
+// 静态图先在后台下载好，确认能显示了才切换，切换前动态版和按钮都保持原样，不会出现空白。
 (() => {
-  const probe = window.GLOBE_PROBE = { ready: false, failed: false };
+  const t0 = Date.now();
+  const probe = window.GLOBE_PROBE = { ready: false, failed: false, pending: false, log: [] };
+  probe.note = msg => probe.log.push(((Date.now() - t0) / 1000).toFixed(2) + 's ' + msg);
   const S = { cx: 1031.95, rOuter: 763.57, top: 833.57 - 763.57, bottom: 2027 };
   const BAKED = { x: 263, y: 69, w: 1536, h: 1959 };   // 预烘焙图在场景坐标中的位置
+  const el = document.getElementById('baked');
   function place() {
     const W = innerWidth, H = innerHeight, availH = H - 120;
     const scale = Math.min(W * 0.94 / (S.rOuter * 2), availH * 0.94 / (S.bottom - S.top));
     const ox = W / 2 - S.cx * scale, oy = availH / 2 - (S.top + S.bottom) / 2 * scale + 8;
-    const im = document.getElementById('baked').style;
-    im.left = ox + BAKED.x * scale + 'px';
-    im.top = oy + BAKED.y * scale + 'px';
-    im.width = BAKED.w * scale + 'px';
-    im.height = BAKED.h * scale + 'px';
+    el.style.left = ox + BAKED.x * scale + 'px';
+    el.style.top = oy + BAKED.y * scale + 'px';
+    el.style.width = BAKED.w * scale + 'px';
+    el.style.height = BAKED.h * scale + 'px';
   }
-  probe.fallback = () => {
-    if (probe.ready || probe.failed) return;
-    probe.failed = true;
-    place();
-    addEventListener('resize', place);
-    document.getElementById('baked').src = 'assets/fallback.webp?v=13';
-    document.documentElement.classList.add('fallback');
-    document.getElementById('tip').textContent = '摇动手机或按住水晶球甩动';
-    const js = document.createElement('script');   // 晃动脚本只在降级时加载
-    js.src = 'lite-shake.js?v=14';
-    document.body.appendChild(js);
+  let baked = null;
+  function prefetch() {
+    if (baked) return baked;
+    probe.note('预取静态图');
+    baked = new Promise(res => {
+      el.onload = () => res(true);
+      el.onerror = () => res(false);
+      el.src = 'assets/fallback.webp?v=13';
+      if (el.complete && el.naturalWidth) res(true);
+    }).then(ok => {
+      probe.note(ok ? '静态图就绪' : '静态图加载失败');
+      return ok;
+    });
+    return baked;
+  }
+  probe.fallback = reason => {
+    if (probe.ready || probe.failed || probe.pending) return;
+    probe.pending = true;
+    probe.note('准备降级：' + reason);
+    prefetch().then(ok => {
+      probe.pending = false;
+      if (probe.ready) return probe.note('动态版先加载完成，取消降级');
+      if (!ok) return probe.note('静态图不可用，保持动态版');
+      probe.failed = true;
+      probe.note('已切换到静态图');
+      place();
+      addEventListener('resize', place);
+      document.documentElement.classList.add('fallback');
+      document.getElementById('tip').textContent = '摇动手机或按住水晶球甩动';
+      const js = document.createElement('script');   // 晃动脚本只在降级时加载
+      js.src = 'lite-shake.js?v=14';
+      document.body.appendChild(js);
+    });
   };
   // 链接带 ?lite 时直接用静态版，方便测试
-  if (/[?&]lite\b/.test(location.search)) probe.fallback();
-  setTimeout(probe.fallback, 5000);
-  // 还没画出来之前出现脚本错误，也直接降级
-  addEventListener('error', () => { if (!probe.ready) probe.fallback(); });
-  addEventListener('unhandledrejection', () => { if (!probe.ready) probe.fallback(); });
+  if (/[?&]lite\b/.test(location.search)) probe.fallback('?lite');
+  setTimeout(() => { if (!probe.ready) prefetch(); }, 2500);   // 快超时了就先把静态图下好
+  setTimeout(() => probe.fallback('超过 5 秒'), 5000);
+  // 只有我们自己的脚本出错才降级；微信等内置浏览器注入的脚本报错不算
+  const ours = /\/(app|bg-snow|liquid-glass|lite-shake)\.js/;
+  addEventListener('error', e => {
+    probe.note('脚本错误：' + e.message + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno);
+    if (ours.test(e.filename || '')) probe.fallback('脚本错误');
+  });
+  addEventListener('unhandledrejection', e => probe.note('未处理的异常：' + (e.reason && e.reason.message || e.reason)));
+
+  // ?debug：在页面顶部显示诊断信息，方便在出问题的手机上截图
+  if (/[?&]debug\b/.test(location.search)) {
+    const box = document.createElement('pre');
+    box.style.cssText = 'position:fixed;left:6px;right:6px;top:calc(env(safe-area-inset-top) + 6px);z-index:99;margin:0;padding:8px;font:11px/1.4 ui-monospace,monospace;color:#fff;background:#000b;border-radius:8px;white-space:pre-wrap;word-break:break-all;pointer-events:none;max-height:60vh;overflow:hidden';
+    document.body.appendChild(box);
+    const info = {};
+    const webp = new Image();
+    webp.onload = () => { info.webp = webp.width > 0 ? '支持' : '不支持'; };
+    webp.onerror = () => { info.webp = '不支持'; };
+    webp.src = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==';
+    try { info.webgl2 = document.createElement('canvas').getContext('webgl2') ? '支持' : '不支持'; } catch (_) { info.webgl2 = '出错'; }
+    try { new Function('let a; a ??= 1'); info.syntax = '支持'; } catch (_) { info.syntax = '不支持 ??=（旧浏览器）'; }
+    const render = () => {
+      const mem = navigator.deviceMemory ? navigator.deviceMemory + 'GB' : '未知';
+      box.textContent = [
+        navigator.userAgent,
+        `屏幕 ${innerWidth}×${innerHeight} @${devicePixelRatio}x  内存 ${mem}  核心 ${navigator.hardwareConcurrency || '未知'}`,
+        `WebP ${info.webp || '检测中'}  WebGL2 ${info.webgl2}  新语法 ${info.syntax}`,
+        `状态：${probe.failed ? '静态图' : probe.ready ? '动态版' : probe.pending ? '切换中' : '加载中'}  玻璃引擎 ${window.LiquidGlass ? '已加载' : '未加载'}`,
+        ...probe.log,
+      ].join('\n');
+    };
+    setInterval(render, 300);
+    render();
+  }
 })();
 </script>
 <script src="bg-snow.js?v=13"></script>
 <script src="liquid-glass.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>
