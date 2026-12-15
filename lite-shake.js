@@ -121,7 +121,7 @@
       let x, y;
       do { x = rand(-1, 1); y = rand(-1, 1); } while (x * x + y * y > 0.85);
       return { x, y, vx: 0, vy: 0, size: rand(1.2, 3.2) * (i % 13 === 0 ? 1.6 : 1), fall: rand(0.06, 0.16),
-        phase: rand(0, 6.28), pile: Math.random(), alpha: rand(0.6, 1), rest: false, ambient: i < 12, a: 1, leaving: false };
+        phase: rand(0, 6.28), pile: Math.random(), ground: rand(0.32, 0.78), alpha: rand(0.6, 1), rest: false, ambient: i < 12, a: 1, leaving: false };
     });
     let energy = 1, spin = 1, R = 100, dpr = 1;
 
@@ -155,22 +155,34 @@
       for (const f of flakes) {
         if (f.leaving) {
           f.a -= step * 1.6;
-          if (f.a <= 0) { f.a = 0; f.leaving = false; f.rest = false; f.x = rand(-0.5, 0.5); f.y = rand(-0.85, -0.45); f.vx = f.vy = 0; }
+          if (f.a <= 0) { f.a = 0; f.leaving = false; f.rest = false; f.x = rand(-0.5, 0.5); f.y = rand(-0.75, -0.4); f.vx = f.vy = 0; }
           if (f.rest) continue;
         } else if (f.a < 1) f.a = Math.min(1, f.a + step * 1.2);
         if (f.rest) {
           if (f.ambient && Math.random() < step * 0.25) f.leaving = true;
           continue;
         }
-        const ux = energy * (spin * -f.y * 0.9 + 0.5 * Math.sin(4 * f.y + 1.7 * t + f.phase));
-        const uy = energy * (spin * f.x * 0.9 + 0.4 * Math.sin(3.5 * f.x - 1.3 * t + f.phase * 2)) + f.fall;
+        const r2 = f.x * f.x + f.y * f.y;
+        // 漩涡在球心最强、到玻璃边减到 0，雪不会被甩到边上；另加一点向内的回流
+        const swirl = energy * 1.6 * Math.max(0, 1 - r2);
+        const ux = spin * -f.y * swirl - f.x * energy * 0.6 * r2
+          + energy * 0.35 * Math.sin(4 * f.y + 1.7 * t + f.phase);
+        const uy = spin * f.x * swirl - f.y * energy * 0.6 * r2
+          + energy * 0.3 * Math.sin(3.5 * f.x - 1.3 * t + f.phase * 2) + f.fall;
         f.vx += (ux - f.vx) * k;
         f.vy += (uy - f.vy) * k;
         f.x += f.vx * step; f.y += f.vy * step;
         const d = Math.hypot(f.x, f.y);
-        if (d > 0.95) { f.x *= 0.95 / d; f.y *= 0.95 / d; }
-        const floor = 0.6 + f.pile * 0.25;   // 落到雪地上停住
-        if (f.y > floor && energy < 0.25) { f.vx = f.vy = 0; f.rest = true; }
+        if (d > 0.92) {                     // 碰到玻璃：去掉朝外的速度，推回里面一点
+          const nx = f.x / d, ny = f.y / d, vn = f.vx * nx + f.vy * ny;
+          if (vn > 0) { f.vx -= vn * nx * 1.5; f.vy -= vn * ny * 1.5; }
+          f.x = nx * 0.92; f.y = ny * 0.92;
+        }
+        // 快静下来时，靠边的雪往中间滑，最后落在雪地上，而不是沿着圆边停住
+        if (energy < 0.6 && Math.abs(f.x) > 0.62) f.vx -= Math.sign(f.x) * 0.4 * step * 4;
+        // 停在雪地上：高度不超过各自的地面线，也不贴到圆的下沿
+        const rest = Math.min(f.ground, Math.sqrt(Math.max(0, 0.74 - f.x * f.x)));
+        if (f.y > rest && energy < 0.25 && Math.abs(f.x) < 0.75) { f.y = Math.min(f.y, rest + 0.02); f.vx = f.vy = 0; f.rest = true; }
       }
       energy *= Math.exp(-0.55 * step);
       if (energy < 0.01) energy = 0;
