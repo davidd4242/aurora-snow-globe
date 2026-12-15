@@ -9,6 +9,10 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#07163d;overscroll-behavior:none}
   body{font-family:-apple-system,"PingFang SC",sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
   #bg{position:fixed;inset:-4%;background:url(assets/page_bg.webp) center/cover;will-change:transform}
+  #bgSnow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+  #baked{position:fixed;display:none;pointer-events:none}
+  html.fallback #baked{display:block}
+  html.fallback #stage,html.fallback #ui{display:none}
   #stage{position:fixed;inset:0;touch-action:none;cursor:grab;will-change:transform}
   #stage.drag{cursor:grabbing}
   #c{position:absolute;inset:0;width:100%;height:100%}
@@ -28,6 +32,8 @@
 </head>
 <body>
 <div id="bg"></div>
+<canvas id="bgSnow" aria-hidden="true"></canvas>
+<img id="baked" alt="水晶球">
 <div id="stage">
   <canvas id="c" aria-label="水晶球"></canvas>
   <div id="globeGlass"></div>
@@ -39,7 +45,38 @@
   </div>
   <div id="tip">移动鼠标看纵深 · 按住水晶球左右甩动</div>
 </div>
-<script src="liquid-glass.js?v=12"></script>
-<script src="app.js?v=12"></script>
+<script>
+// 加载探针：水晶球 5 秒内没有连续画出画面，就静默换成预烘焙的静态图
+(() => {
+  const probe = window.GLOBE_PROBE = { ready: false, failed: false };
+  const S = { cx: 1031.95, rOuter: 763.57, top: 833.57 - 763.57, bottom: 2027 };
+  const BAKED = { x: 263, y: 69, w: 1536, h: 1959 };   // 预烘焙图在场景坐标中的位置
+  function place() {
+    const W = innerWidth, H = innerHeight, availH = H - 120;
+    const scale = Math.min(W * 0.94 / (S.rOuter * 2), availH * 0.94 / (S.bottom - S.top));
+    const ox = W / 2 - S.cx * scale, oy = availH / 2 - (S.top + S.bottom) / 2 * scale + 8;
+    const im = document.getElementById('baked').style;
+    im.left = ox + BAKED.x * scale + 'px';
+    im.top = oy + BAKED.y * scale + 'px';
+    im.width = BAKED.w * scale + 'px';
+    im.height = BAKED.h * scale + 'px';
+  }
+  probe.fallback = () => {
+    if (probe.ready || probe.failed) return;
+    probe.failed = true;
+    place();
+    addEventListener('resize', place);
+    document.getElementById('baked').src = 'assets/fallback.webp?v=13';
+    document.documentElement.classList.add('fallback');
+  };
+  setTimeout(probe.fallback, 5000);
+  // 还没画出来之前出现脚本错误，也直接降级
+  addEventListener('error', () => { if (!probe.ready) probe.fallback(); });
+  addEventListener('unhandledrejection', () => { if (!probe.ready) probe.fallback(); });
+})();
+</script>
+<script src="bg-snow.js?v=13"></script>
+<script src="liquid-glass.js?v=13"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>

@@ -6,8 +6,10 @@
   const tip = document.getElementById('tip');
   const stage = document.getElementById('stage');
   const gyroBtn = document.getElementById('gyro');
+  const probe = window.GLOBE_PROBE || { ready: false, failed: false, fallback() {} };
+  let framesDrawn = 0;
 
-  const manifest = await (await fetch('assets/manifest.json?v=10')).json();
+  const manifest = await (await fetch('assets/manifest.json?v=13')).json();
   const img = {};
   const load = async (name, file) => {
     const im = new Image();
@@ -20,6 +22,7 @@
     load('bellLeft', 'bell_left.png'),
     load('bellRight', 'bell_right.png'),
   ]);
+  if (probe.failed) return;          // 已经降级到静态图，不再继续
   const G = manifest.globe;
   const L = manifest.layers;
 
@@ -634,6 +637,7 @@
   // ---------- 主循环 ----------
   let prev = performance.now();
   function tick() {
+    if (probe.failed) return false;
     const now = performance.now();
     const dt = clamp((now - prev) / 1000, 0, 1 / 30);
     prev = now;
@@ -674,14 +678,17 @@
     stepSnow(dt, now / 1000);
     draw();
     if (lens) lens.update();
+    // 连续画出 10 帧才算加载成功
+    if (!probe.ready && ++framesDrawn >= 10) probe.ready = true;
     bg.style.transform = `translate3d(${-look.x * 16}px,${-look.y * 10}px,0)`;
   }
   // 画面和玻璃透镜必须在同一帧里画，否则透镜慢一帧，边缘会闪
-  if (lens) lens.drive(() => { tick(); return true; });
-  else requestAnimationFrame(function loop() { tick(); requestAnimationFrame(loop); });
+  if (lens) lens.drive(() => tick() !== false);
+  else requestAnimationFrame(function loop() { if (tick() !== false) requestAnimationFrame(loop); });
 
   window.__globe = { globe, look, agitate, flakes, bells, get audio() { return audio; }, get energy() { return energy; } };
 })().catch(err => {
+  if (window.GLOBE_PROBE) window.GLOBE_PROBE.fallback();
   document.getElementById('tip').textContent = '加载失败：' + err.message;
   console.error(err);
 });
