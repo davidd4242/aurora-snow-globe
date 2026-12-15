@@ -85,9 +85,123 @@
     g.y = clamp(g.y + g.vy * dt, -180, 180);
     const s = px();
     const rot = clamp(g.x / 2600, -0.09, 0.09);
-    el.style.transform = `translate3d(${g.x * s}px,${g.y * s}px,0) rotate(${rot}rad)`;
+    const tf = `translate3d(${g.x * s}px,${g.y * s}px,0) rotate(${rot}rad)`;
+    el.style.transform = tf;
+    snow.follow(tf);
+    // 球自身的加速度反向作用在雪上
+    const amag = Math.hypot(ax, ay);
+    if (amag > 5000) snow.stir(ax / 20000, ay / 20000, Math.min(1.4, amag / 20000) * dt * 4.8);
     const still = Math.abs(g.x - g.tx) < 0.5 && Math.abs(g.y - g.ty) < 0.5 &&
       Math.abs(g.vx) < 2 && Math.abs(g.vy) < 2 && Math.abs(phone.x) < 0.1 && Math.abs(phone.y) < 0.1;
     if (!still || drag) wake();
   }
+
+  // ---- 球内雪花：只在球的范围内一张小画布，几十片雪，跟着图一起动 ----
+  const snow = (() => {
+    const BAKED = { x: 263, y: 69, w: 1536, h: 1959 }, G = { cx: 1031.95, cy: 833.57, r: 750.53 };
+    const cv = document.createElement('canvas');
+    cv.setAttribute('aria-hidden', 'true');
+    cv.style.cssText = 'position:fixed;pointer-events:none;will-change:transform';
+    el.after(cv);
+    const c = cv.getContext('2d');
+    const rand = (a, b) => a + Math.random() * (b - a);
+    const sprite = document.createElement('canvas');
+    sprite.width = sprite.height = 32;
+    {
+      const sc = sprite.getContext('2d');
+      const gr = sc.createRadialGradient(16, 16, 0, 16, 16, 16);
+      gr.addColorStop(0, 'rgba(255,255,255,1)');
+      gr.addColorStop(0.45, 'rgba(255,255,255,.9)');
+      gr.addColorStop(1, 'rgba(225,238,255,0)');
+      sc.fillStyle = gr;
+      sc.fillRect(0, 0, 32, 32);
+    }
+    // 位置用单位圆坐标：(0,0) 球心，半径 1
+    const flakes = Array.from({ length: 70 }, (_, i) => {
+      let x, y;
+      do { x = rand(-1, 1); y = rand(-1, 1); } while (x * x + y * y > 0.85);
+      return { x, y, vx: 0, vy: 0, size: rand(1.2, 3.2) * (i % 13 === 0 ? 1.6 : 1), fall: rand(0.06, 0.16),
+        phase: rand(0, 6.28), pile: Math.random(), alpha: rand(0.6, 1), rest: false, ambient: i < 12, a: 1, leaving: false };
+    });
+    let energy = 1, spin = 1, R = 100, dpr = 1;
+
+    function layout() {
+      const r = el.getBoundingClientRect(), k = parseFloat(el.style.width) / BAKED.w || r.width / BAKED.w;
+      const left = parseFloat(el.style.left), top = parseFloat(el.style.top);
+      R = G.r * k;
+      const cx = left + (G.cx - BAKED.x) * k, cy = top + (G.cy - BAKED.y) * k;
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      cv.width = cv.height = Math.round(R * 2 * dpr);
+      cv.style.left = cx - R + 'px';
+      cv.style.top = cy - R + 'px';
+      cv.style.width = cv.style.height = R * 2 + 'px';
+      // 和图片同一个旋转中心（图片底边中点）
+      const ox = left + BAKED.w * k / 2, oy = top + BAKED.h * k;
+      cv.style.transformOrigin = `${ox - (cx - R)}px ${oy - (cy - R)}px`;
+    }
+    addEventListener('resize', layout);
+    layout();
+
+    let prev = performance.now(), acc = 0;
+    function frame(now) {
+      const dt = Math.min((now - prev) / 1000, 0.1);
+      prev = now;
+      acc += dt;
+      // 静下来以后降到 30 帧，省电
+      if (energy < 0.05 && acc < 1 / 30) return requestAnimationFrame(frame);
+      const step = acc; acc = 0;
+      const t = now / 1000;
+      const k = 1 - Math.exp(-2.2 * step);
+      for (const f of flakes) {
+        if (f.leaving) {
+          f.a -= step * 1.6;
+          if (f.a <= 0) { f.a = 0; f.leaving = false; f.rest = false; f.x = rand(-0.5, 0.5); f.y = rand(-0.85, -0.45); f.vx = f.vy = 0; }
+          if (f.rest) continue;
+        } else if (f.a < 1) f.a = Math.min(1, f.a + step * 1.2);
+        if (f.rest) {
+          if (f.ambient && Math.random() < step * 0.25) f.leaving = true;
+          continue;
+        }
+        const ux = energy * (spin * -f.y * 0.9 + 0.5 * Math.sin(4 * f.y + 1.7 * t + f.phase));
+        const uy = energy * (spin * f.x * 0.9 + 0.4 * Math.sin(3.5 * f.x - 1.3 * t + f.phase * 2)) + f.fall;
+        f.vx += (ux - f.vx) * k;
+        f.vy += (uy - f.vy) * k;
+        f.x += f.vx * step; f.y += f.vy * step;
+        const d = Math.hypot(f.x, f.y);
+        if (d > 0.95) { f.x *= 0.95 / d; f.y *= 0.95 / d; }
+        const floor = 0.6 + f.pile * 0.25;   // 落到雪地上停住
+        if (f.y > floor && energy < 0.25) { f.vx = f.vy = 0; f.rest = true; }
+      }
+      energy *= Math.exp(-0.55 * step);
+      if (energy < 0.01) energy = 0;
+
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c.clearRect(0, 0, R * 2, R * 2);
+      const scale = R / 150;   // 雪花大小随球的大小缩放
+      for (const f of flakes) {
+        if (f.a < 0.01) continue;
+        const sz = f.size * scale * 2;
+        c.globalAlpha = f.alpha * f.a;
+        c.drawImage(sprite, R + f.x * R - sz, R + f.y * R - sz, sz * 2, sz * 2);
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    return {
+      follow(tf) { cv.style.transform = tf; },
+      stir(nx, ny, amount) {
+        energy = Math.min(2.6, energy + amount);
+        if (Math.abs(nx) > 0.2) spin = nx > 0 ? -1 : 1;
+        for (const f of flakes) {
+          f.vx -= nx * amount * (0.5 + f.pile);
+          f.vy -= ny * amount + Math.abs(nx) * amount * f.pile;
+          f.rest = false; f.leaving = false;
+        }
+      },
+      get energy() { return energy; },
+      flakes,
+    };
+  })();
+  window.__liteSnow = snow;
 })();
