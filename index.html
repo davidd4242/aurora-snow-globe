@@ -69,6 +69,8 @@
     document.getElementById('baked').src = 'assets/fallback.webp?v=13';
     document.documentElement.classList.add('fallback');
   };
+  // 链接带 ?lite 时直接用静态版，方便测试
+  if (/[?&]lite\b/.test(location.search)) probe.fallback();
   setTimeout(probe.fallback, 5000);
   // 还没画出来之前出现脚本错误，也直接降级
   addEventListener('error', () => { if (!probe.ready) probe.fallback(); });
