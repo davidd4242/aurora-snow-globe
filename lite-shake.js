@@ -1,6 +1,7 @@
 'use strict';
 // 低配版晃动：只移动预烘焙图这一个元素（GPU 合成），不逐帧重画画面。
-// 摇手机、按住拖动或点一下，整个水晶球连底座平移并绕底部摆动，松开后弹回。
+// 摇手机、按住拖动、点一下或点「摇一摇」，整个水晶球连底座平移并绕底部摆动，松开后弹回。
+// 所有动画共用一个循环，限制在每秒 45 帧。
 (() => {
   const el = document.getElementById('baked');
   const tip = document.getElementById('tip');
@@ -25,25 +26,26 @@
     }
     const live = v => Math.abs(v) < 1 ? 0 : clamp(v, -30, 30);
     phone.x = live(a.x); phone.y = live(a.y);
-    wake();
   }
   function listen() {
     if (listening) return;
     listening = true;
     addEventListener('devicemotion', onMotion);
   }
+  // iOS 必须在一次点按里申请传感器权限：页面上任何地方的第一次触摸都会顺手申请，不用专门去点水晶球
   const needsAsk = window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function';
-  if (!needsAsk) listen();
-  else if (tip) tip.textContent = '点一下水晶球，然后摇动手机';
   async function ask() {
     if (!needsAsk || listening) return;
     try {
-      if (await DeviceMotionEvent.requestPermission() === 'granted') {
-        listen();
-        if (tip) tip.textContent = '摇动手机或按住水晶球甩动';
-      }
-    } catch (_) { /* 用户拒绝时仍可拖动 */ }
+      if (await DeviceMotionEvent.requestPermission() === 'granted') listen();
+    } catch (_) { /* 不在点按里调用或被拒绝：等下一次触摸，拖动照样能用 */ }
   }
+  if (!needsAsk) listen();
+  else {
+    ask();   // 之前授权过的，有的系统版本不用点也能直接拿到
+    for (const type of ['touchend', 'click']) document.addEventListener(type, ask, { capture: true, passive: true });
+  }
+  if (tip) tip.textContent = '摇动手机或按住水晶球甩动';
 
   // ---- 按住拖动 / 点一下 ----
   let drag = null;
@@ -57,25 +59,24 @@
     g.tx = clamp((e.clientX - drag.x) / s, -260, 260);
     g.ty = clamp((e.clientY - drag.y) / s, -200, 200);
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) drag.moved = true;
-    wake();
   });
   const release = () => {
     if (drag && !drag.moved) g.vx += (Math.random() < 0.5 ? -1 : 1) * 1400;   // 点一下：轻轻晃一下
     drag = null;
     g.tx = g.ty = 0;
-    wake();
   };
   el.addEventListener('pointerup', release);
   el.addEventListener('pointercancel', release);
-  el.addEventListener('click', ask);      // iOS 只允许在点按里申请传感器权限
 
-  // ---- 弹簧，只在动的时候跑 ----
-  let raf = 0, prev = 0;
-  function wake() { if (!raf) { prev = performance.now(); raf = requestAnimationFrame(step); } }
-  function step(now) {
-    raf = 0;
-    const dt = clamp((now - prev) / 1000, 0, 1 / 30);
-    prev = now;
+  // ---- 白色「摇一摇」按钮 ----
+  let shakeUntil = 0;
+  const btn = document.getElementById('shake');
+  if (btn) btn.addEventListener('click', () => { shakeUntil = performance.now() + 700; });
+
+  // ---- 弹簧 ----
+  function stepGlobe(dt, now) {
+    if (now < shakeUntil) g.tx = Math.sin(now / 38) * 130;
+    else if (!drag) g.tx = 0;
     const ax = (g.tx - g.x) * 220 - g.vx * 16 - phone.x * 3200;
     const ay = (g.ty - g.y) * 220 - g.vy * 16 + phone.y * 1900;
     const fade = Math.exp(-14 * dt);
@@ -83,18 +84,17 @@
     g.vx += ax * dt; g.vy += ay * dt;
     g.x = clamp(g.x + g.vx * dt, -260, 260);
     g.y = clamp(g.y + g.vy * dt, -180, 180);
-    const s = px();
-    const rot = clamp(g.x / 2600, -0.09, 0.09);
-    const tf = `translate3d(${g.x * s}px,${g.y * s}px,0) rotate(${rot}rad)`;
-    el.style.transform = tf;
-    snow.follow(tf);
     // 球自身的加速度反向作用在雪上
     const amag = Math.hypot(ax, ay);
     if (amag > 5000) snow.stir(ax / 20000, ay / 20000, Math.min(1.4, amag / 20000) * dt * 4.8);
-    const still = Math.abs(g.x - g.tx) < 0.5 && Math.abs(g.y - g.ty) < 0.5 &&
-      Math.abs(g.vx) < 2 && Math.abs(g.vy) < 2 && Math.abs(phone.x) < 0.1 && Math.abs(phone.y) < 0.1;
-    if (!still || drag) wake();
+    const moving = Math.abs(g.x) > 0.3 || Math.abs(g.y) > 0.3 || Math.abs(g.vx) > 1 || Math.abs(g.vy) > 1;
+    if (moving || lastTf) {   // 静止时不再改样式
+      const s = px(), rot = clamp(g.x / 2600, -0.09, 0.09);
+      const tf = moving ? `translate3d(${g.x * s}px,${g.y * s}px,0) rotate(${rot}rad)` : '';
+      if (tf !== lastTf) { el.style.transform = tf; snow.follow(tf); lastTf = tf; }
+    }
   }
+  let lastTf = '';
 
   // ---- 球内雪花：只在球的范围内一张小画布，几十片雪，跟着图一起动 ----
   const snow = (() => {
@@ -142,15 +142,7 @@
     addEventListener('resize', layout);
     layout();
 
-    let prev = performance.now(), acc = 0;
-    function frame(now) {
-      const dt = Math.min((now - prev) / 1000, 0.1);
-      prev = now;
-      acc += dt;
-      // 静下来以后降到 30 帧，省电
-      if (energy < 0.05 && acc < 1 / 30) return requestAnimationFrame(frame);
-      const step = acc; acc = 0;
-      const t = now / 1000;
+    function update(step, t) {
       const k = 1 - Math.exp(-2.2 * step);
       for (const f of flakes) {
         if (f.leaving) {
@@ -196,11 +188,10 @@
         c.globalAlpha = f.alpha * f.a;
         c.drawImage(sprite, R + f.x * R - sz, R + f.y * R - sz, sz * 2, sz * 2);
       }
-      requestAnimationFrame(frame);
     }
-    requestAnimationFrame(frame);
 
     return {
+      update,
       follow(tf) { cv.style.transform = tf; },
       stir(nx, ny, amount) {
         energy = Math.min(2.6, energy + amount);
@@ -216,4 +207,22 @@
     };
   })();
   window.__liteSnow = snow;
+
+  // ---- 共用的 45 帧循环 ----
+  const FRAME = 1000 / 45;
+  let next = 0, prev = performance.now();
+  window.__liteFps = 0;
+  let count = 0, since = prev;
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (now < next - 2) return;              // 还没到下一帧的时间
+    next = now - next > FRAME ? now + FRAME : next + FRAME;
+    const dt = Math.min((now - prev) / 1000, 0.1);
+    prev = now;
+    stepGlobe(Math.min(dt, 1 / 30), now);
+    snow.update(dt, now / 1000);
+    count++;
+    if (now - since >= 1000) { window.__liteFps = Math.round(count * 1000 / (now - since)); count = 0; since = now; }
+  }
+  requestAnimationFrame(loop);
 })();

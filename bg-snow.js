@@ -41,8 +41,13 @@
   addEventListener('resize', resize);
   resize();
 
-  let prev = performance.now();
+  // 限制在每秒 45 帧
+  const FRAME = 1000 / 45;
+  let prev = performance.now(), next = 0;
   function frame(now) {
+    requestAnimationFrame(frame);
+    if (now < next - 2) return;
+    next = now - next > FRAME ? now + FRAME : next + FRAME;
     const dt = Math.min((now - prev) / 1000, 0.1);
     prev = now;
     const t = now / 1000;
@@ -55,7 +60,6 @@
       ctx.globalAlpha = f.alpha;
       ctx.drawImage(sprite, x - f.r * 2, f.y - f.r * 2, f.r * 4, f.r * 4);
     }
-    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 })();

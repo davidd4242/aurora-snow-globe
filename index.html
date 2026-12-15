@@ -12,7 +12,10 @@
   #bgSnow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
   #baked{position:fixed;display:none;pointer-events:none}
   html.fallback #baked{display:block;pointer-events:auto;touch-action:none;cursor:grab;transform-origin:50% 100%;will-change:transform}
-  html.fallback #stage,html.fallback #btns{display:none}
+  html.fallback #stage,html.fallback #gyro,html.fallback #shake .lg{display:none}
+  /* 低配版：白色实体按钮，不用玻璃效果 */
+  html.fallback #shake,html.fallback #shake[data-glass-ready]{background:#fff;color:#16295e;border-color:#fff;text-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 6px 18px #0a1a4855}
+  html.fallback #shake:active{transform:scale(.96)}
   #stage{position:fixed;inset:0;touch-action:none;cursor:grab;will-change:transform}
   #stage.drag{cursor:grabbing}
   #c{position:absolute;inset:0;width:100%;height:100%}
@@ -94,7 +97,7 @@
       document.documentElement.classList.add('fallback');
       document.getElementById('tip').textContent = '摇动手机或按住水晶球甩动';
       const js = document.createElement('script');   // 晃动脚本只在降级时加载
-      js.src = 'lite-shake.js?v=17';
+      js.src = 'lite-shake.js?v=18';
       document.body.appendChild(js);
     });
   };
@@ -137,7 +140,7 @@
   }
 })();
 </script>
-<script src="bg-snow.js?v=13"></script>
+<script src="bg-snow.js?v=18"></script>
 <script src="liquid-glass.js?v=13"></script>
 <script src="app.js?v=15"></script>
 </body>
